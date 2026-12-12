@@ -28,18 +28,35 @@ void xqc_test_wlb_soft_pin_no_repin_on_block(void);
  *    to paths[0]). */
 void xqc_test_wlb_sym_multiflow_distributes(void);
 
-/* Recovery-prefer must NOT fire when the secondary path simply appears for
- * the first time (initial 2nd-path setup is not a recovery event). */
-void xqc_test_wlb_recovery_prefer_skips_initial_path_addition(void);
+/* A path appearing without any path having been lost is not a recovery:
+ * pinned flows keep their paths and a new flow is pinned by weight. */
+void xqc_test_wlb_recovery_skips_initial_path_addition(void);
 
-/* Recovery-prefer DOES fire after a real path-down → path-up cycle: the
- * recovered path is preferred for the first re-pin of an active flow. */
-void xqc_test_wlb_recovery_prefer_fires_after_real_failover(void);
+/* A path returning after a loss: pins are kept, a flow moves only from a
+ * path that has more flows than its share by weight, and a returned path
+ * that has none is given one. */
+void xqc_test_wlb_recovery_narrow_return_takes_its_share(void);
+void xqc_test_wlb_recovery_narrow_return_gives_lone_flow_back(void);
+void xqc_test_wlb_recovery_wide_return_takes_lone_flow(void);
+void xqc_test_wlb_recovery_resuming_flow_counts(void);
+void xqc_test_wlb_recovery_equal_paths_split_again(void);
+void xqc_test_wlb_recovery_equal_paths_keep_odd_flow(void);
+
+/* Boundaries of the same: the passes end, they wait for traffic, idle
+ * flows are left alone, and a returned path that is lost again leaves the
+ * flows spread over the survivors. */
+void xqc_test_wlb_recovery_rebalance_stops_after_last_pass(void);
+void xqc_test_wlb_recovery_rebalance_waits_for_traffic(void);
+void xqc_test_wlb_recovery_rebalance_leaves_idle_flows(void);
+void xqc_test_wlb_recovery_returned_path_lost_again(void);
+void xqc_test_wlb_recovery_lossy_return_gets_no_flow(void);
+void xqc_test_wlb_recovery_idle_path_is_not_tried(void);
+void xqc_test_wlb_recovery_path_under_share_gives_no_flow(void);
 
 /* rev6: the n_paths==1 single-path fast path must NOT pin the flow.
  * Otherwise when a secondary path appears later, early flows stay
- * locked on paths[0] forever (Fix A prevents the wipe that would
- * otherwise rescue them). After the secondary path joins, NEW flows
+ * locked on paths[0] forever (a path that appears without a loss moves
+ * no pin). After the secondary path joins, NEW flows
  * must reach wlb_pick_pin_path and distribute via max-deficit
  * alternation. */
 void xqc_test_wlb_single_path_does_not_pin(void);

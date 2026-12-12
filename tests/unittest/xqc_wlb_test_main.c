@@ -37,10 +37,34 @@ main(void)
                                xqc_test_wlb_soft_pin_no_repin_on_block)
         || NULL == CU_add_test(s, "sym_multiflow_distributes",
                                xqc_test_wlb_sym_multiflow_distributes)
-        || NULL == CU_add_test(s, "recovery_prefer_skips_initial_path_addition",
-                               xqc_test_wlb_recovery_prefer_skips_initial_path_addition)
-        || NULL == CU_add_test(s, "recovery_prefer_fires_after_real_failover",
-                               xqc_test_wlb_recovery_prefer_fires_after_real_failover)
+        || NULL == CU_add_test(s, "recovery_skips_initial_path_addition",
+                               xqc_test_wlb_recovery_skips_initial_path_addition)
+        || NULL == CU_add_test(s, "recovery_narrow_return_takes_its_share",
+                               xqc_test_wlb_recovery_narrow_return_takes_its_share)
+        || NULL == CU_add_test(s, "recovery_narrow_return_gives_lone_flow_back",
+                               xqc_test_wlb_recovery_narrow_return_gives_lone_flow_back)
+        || NULL == CU_add_test(s, "recovery_wide_return_takes_lone_flow",
+                               xqc_test_wlb_recovery_wide_return_takes_lone_flow)
+        || NULL == CU_add_test(s, "recovery_resuming_flow_counts",
+                               xqc_test_wlb_recovery_resuming_flow_counts)
+        || NULL == CU_add_test(s, "recovery_equal_paths_split_again",
+                               xqc_test_wlb_recovery_equal_paths_split_again)
+        || NULL == CU_add_test(s, "recovery_equal_paths_keep_odd_flow",
+                               xqc_test_wlb_recovery_equal_paths_keep_odd_flow)
+        || NULL == CU_add_test(s, "recovery_rebalance_stops_after_last_pass",
+                               xqc_test_wlb_recovery_rebalance_stops_after_last_pass)
+        || NULL == CU_add_test(s, "recovery_rebalance_waits_for_traffic",
+                               xqc_test_wlb_recovery_rebalance_waits_for_traffic)
+        || NULL == CU_add_test(s, "recovery_rebalance_leaves_idle_flows",
+                               xqc_test_wlb_recovery_rebalance_leaves_idle_flows)
+        || NULL == CU_add_test(s, "recovery_returned_path_lost_again",
+                               xqc_test_wlb_recovery_returned_path_lost_again)
+        || NULL == CU_add_test(s, "recovery_lossy_return_gets_no_flow",
+                               xqc_test_wlb_recovery_lossy_return_gets_no_flow)
+        || NULL == CU_add_test(s, "recovery_idle_path_is_not_tried",
+                               xqc_test_wlb_recovery_idle_path_is_not_tried)
+        || NULL == CU_add_test(s, "recovery_path_under_share_gives_no_flow",
+                               xqc_test_wlb_recovery_path_under_share_gives_no_flow)
         || NULL == CU_add_test(s, "single_path_does_not_pin",
                                xqc_test_wlb_single_path_does_not_pin)
         || NULL == CU_add_test(s, "new_path_detected_without_expire_throttle",
