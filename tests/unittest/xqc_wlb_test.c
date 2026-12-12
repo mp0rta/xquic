@@ -715,6 +715,10 @@ xqc_test_wlb_recovery_narrow_return_gives_lone_flow_back(void)
     wlb_test_run_flows(&f, &flow, 1, 10, capacity, &pinned);
     CU_ASSERT_EQUAL(pinned, 0);
 
+    /* past the third pass */
+    wlb_test_run_flows(&f, &flow, 1, 10, capacity, &pinned);
+    CU_ASSERT_EQUAL(pinned, 0);
+
     wlb_test_run_flows(&f, &flow, 1, 100, capacity, &pinned);
     CU_ASSERT_EQUAL(pinned, 0);
 
@@ -835,9 +839,10 @@ xqc_test_wlb_recovery_equal_paths_keep_odd_flow(void)
     wlb_test_teardown(&f);
 }
 
-/* The passes end 8 s after the return is detected. Weights are measured
- * from what the pins send, so a pass that kept running would chase its own
- * effect: once the last one has run, a 9:1 swing in delivery moves nothing. */
+/* The passes end 8 s after the return is detected, also when the last one
+ * moved a flow by weight. Weights are measured from what the pins send, so
+ * a pass that kept running would chase its own effect: once the last one
+ * has run, a 9:1 swing in delivery moves nothing. */
 void
 xqc_test_wlb_recovery_rebalance_stops_after_last_pass(void)
 {
@@ -853,12 +858,19 @@ xqc_test_wlb_recovery_rebalance_stops_after_last_pass(void)
     uint64_t settled[4], pinned[4];
 
     wlb_test_lose_and_return_path(&f, flows, 4, 1, 20, capacity, settled);
-    wlb_test_run_flows(&f, flows, 4, 100, capacity, settled);
+    wlb_test_run_flows(&f, flows, 4, 45, capacity, settled);
     CU_ASSERT_EQUAL(wlb_test_count_on_path(settled, 4, 0), 2);
     CU_ASSERT_EQUAL(wlb_test_count_on_path(settled, 4, 2), 2);
 
+    /* past the last pass, which follows this swing */
     capacity[0] = 45000;
     capacity[2] = 5000;
+    wlb_test_run_flows(&f, flows, 4, 40, capacity, settled);
+    CU_ASSERT_EQUAL(wlb_test_count_on_path(settled, 4, 0), 3);
+    CU_ASSERT_EQUAL(wlb_test_count_on_path(settled, 4, 2), 1);
+
+    capacity[0] = 5000;
+    capacity[2] = 45000;
     wlb_test_run_flows(&f, flows, 4, 100, capacity, pinned);
 
     for (int i = 0; i < 4; i++) {
@@ -1185,6 +1197,73 @@ xqc_test_wlb_recovery_returned_path_with_flow_takes_none(void)
     wlb_test_run_flows(&f, flows, 4, 100, capacity, pinned);
     CU_ASSERT_EQUAL(wlb_test_count_on_path(pinned, 4, 0), 2);
     CU_ASSERT_EQUAL(wlb_test_count_on_path(pinned, 4, 2), 2);
+
+    wlb_test_teardown(&f);
+}
+
+/* The narrow path returns and reads lossy until the last pass, which is
+ * the first to give it the lone flow. The passes start over from there, so
+ * that one is left to take the flow back. */
+void
+xqc_test_wlb_recovery_late_narrow_return_gives_lone_flow_back(void)
+{
+    wlb_test_fixture_t f;
+    wlb_test_setup(&f);
+
+    wlb_test_add_link(&f, 0, 10000);
+    wlb_test_add_link(&f, 1, 30000);
+    uint64_t capacity[WLB_TEST_MAX_PATHS] = { 40000, 10000 };
+    const uint32_t flow = 0x55000001;
+    uint64_t pinned = UINT64_MAX;
+
+    wlb_test_lose_and_return_path(&f, &flow, 1, 1, 20, capacity, &pinned);
+    f.send_ctls[2].ctl_recent_send_count[0] = 100;
+    f.send_ctls[2].ctl_recent_lost_count[0] = 6;
+
+    /* past the fourth pass, 4 s after the return */
+    wlb_test_run_flows(&f, &flow, 1, 45, capacity, &pinned);
+    CU_ASSERT_EQUAL(pinned, 0);
+
+    /* past the fifth, 8 s after the return */
+    f.send_ctls[2].ctl_recent_lost_count[0] = 0;
+    wlb_test_run_flows(&f, &flow, 1, 40, capacity, &pinned);
+    CU_ASSERT_EQUAL(pinned, 2);
+
+    wlb_test_run_flows(&f, &flow, 1, 100, capacity, &pinned);
+    CU_ASSERT_EQUAL(pinned, 0);
+
+    wlb_test_teardown(&f);
+}
+
+/* One path has nothing to rebalance, so the passes that the replacement of
+ * the only path armed are dropped. Left pending, they would run when a
+ * second path comes up, and give the first the flow that the new path holds
+ * by its weight. */
+void
+xqc_test_wlb_recovery_single_path_leaves_no_pass(void)
+{
+    wlb_test_fixture_t f;
+    wlb_test_setup(&f);
+
+    wlb_test_add_link(&f, 0, 25000);
+    uint64_t capacity[WLB_TEST_MAX_PATHS] = { 25000, 25000, 40000 };
+    const uint32_t flow = 0x56000001;
+    uint64_t pinned = UINT64_MAX;
+
+    wlb_test_run_flows(&f, &flow, 1, 20, capacity, &pinned);
+    wlb_test_detach_path(&f.paths[0]);
+    wlb_test_add_link(&f, 1, 25000);
+    wlb_test_run_flows(&f, &flow, 1, 305, capacity, &pinned);
+    CU_ASSERT_EQUAL(pinned, 1);
+
+    /* a wide path whose controller has an estimate */
+    wlb_test_add_link(&f, 2, 10000);
+    f.cong_states[2].bandwidth_Bps = 1000000;
+    wlb_test_run_flows(&f, &flow, 1, 1, capacity, &pinned);
+    CU_ASSERT_EQUAL(pinned, 2);
+
+    wlb_test_run_flows(&f, &flow, 1, 30, capacity, &pinned);
+    CU_ASSERT_EQUAL(pinned, 2);
 
     wlb_test_teardown(&f);
 }

@@ -138,9 +138,11 @@
  * timed from it, so a pause in traffic delays the rest.  One pass is not
  * enough: the returned path's weight starts as an estimate and is measured
  * only once the path carries traffic, and each pass that moves flows
- * changes what is measured next.  The passes end because weights are
- * measured from what the pins send, so a pass that kept running would chase
- * its own effect. */
+ * changes what is measured next.  A pass that gives the returned path a
+ * flow ahead of its weight starts the passes over, so that every such flow
+ * is followed by passes that can take it back.  The passes end because
+ * weights are measured from what the pins send, so a pass that kept
+ * running would chase its own effect. */
 static const uint64_t wlb_rebalance_gap_us[] = {
     1000000, 1000000, 2000000, 4000000
 };
@@ -452,6 +454,12 @@ wlb_flow_expire(xqc_wlb_scheduler_t *s, uint64_t now_us, xqc_connection_t *conn)
                     "|wlb|recovery_detected|healthy_prev:%d|healthy_now:%d|",
                     s->last_healthy_paths, active_healthy_paths);
         }
+    }
+
+    if (active_healthy_paths < 2) {
+        /* One path has nothing to rebalance.  Passes left pending would
+         * run when a second path comes up, on a return that is old news. */
+        s->rebalance_left = 0;
     }
 
     s->last_healthy_paths = active_healthy_paths;
@@ -996,8 +1004,10 @@ wlb_flow_active(const wlb_flow_entry_t *e, uint64_t now_us)
  * full window spills over, so without a flow the path's weight stays the
  * guess it started as, and one to three flows would never be worth moving
  * to a wide path that returned.  If it is the narrower path, a later pass
- * gives the flow back.  Of several paths that return within the same
- * second, one is given a flow this way.
+ * gives the flow back: the passes start over from the one that gave it.
+ * Of several paths that return within the same second, only the first is
+ * tried this way, and a later return takes the turn of one that has not
+ * yet read below the loss threshold.
  *
  * No more than that one flow is sent to the returned path ahead of its
  * weight.  Offering it every flow until it is measured lets inner TCP
@@ -1082,6 +1092,7 @@ wlb_recovery_rebalance(xqc_wlb_scheduler_t *s, xqc_connection_t *conn,
         }
         if (to == unmeasured) {
             unmeasured = -1;
+            s->rebalance_left = WLB_REBALANCE_PASSES;
 
         } else if (4 * (over[from] - over[to])
                    <= WLB_REBALANCE_GAP_QUARTERS * total_weight)

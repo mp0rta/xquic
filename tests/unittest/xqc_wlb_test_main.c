@@ -73,6 +73,10 @@ main(void)
                                xqc_test_wlb_recovery_healed_path_takes_lone_flow)
         || NULL == CU_add_test(s, "recovery_returned_path_with_flow_takes_none",
                                xqc_test_wlb_recovery_returned_path_with_flow_takes_none)
+        || NULL == CU_add_test(s, "recovery_late_narrow_return_gives_lone_flow_back",
+                               xqc_test_wlb_recovery_late_narrow_return_gives_lone_flow_back)
+        || NULL == CU_add_test(s, "recovery_single_path_leaves_no_pass",
+                               xqc_test_wlb_recovery_single_path_leaves_no_pass)
         || NULL == CU_add_test(s, "single_path_does_not_pin",
                                xqc_test_wlb_single_path_does_not_pin)
         || NULL == CU_add_test(s, "new_path_detected_without_expire_throttle",
