@@ -32,17 +32,11 @@ void xqc_test_wlb_sym_multiflow_distributes(void);
  * pinned flows keep their paths and a new flow is pinned by weight. */
 void xqc_test_wlb_recovery_skips_initial_path_addition(void);
 
-/* A path returning after a loss: pins are kept, a flow moves only from a
- * path that has more flows than its share by weight, and a returned path
- * that has none is given one. */
+/* A path returning after a loss: pins are kept and rebalanced by weight. */
 void xqc_test_wlb_recovery_narrow_return_takes_its_share(void);
 void xqc_test_wlb_recovery_narrow_return_gives_lone_flow_back(void);
 void xqc_test_wlb_recovery_wide_return_takes_lone_flow(void);
 void xqc_test_wlb_recovery_equal_paths_split_again(void);
-
-/* Boundaries of the same: the passes end, they wait for traffic, idle
- * flows are left alone, and a returned path that is lost again leaves the
- * flows spread over the survivors. */
 void xqc_test_wlb_recovery_lossy_return_gets_no_flow(void);
 
 /* rev6: the n_paths==1 single-path fast path must NOT pin the flow.

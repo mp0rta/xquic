@@ -119,7 +119,7 @@ wlb_test_setup(wlb_test_fixture_t *f)
     f->conn.scheduler_callback = &xqc_wlb_scheduler_cb;
 
     /* Install fake clock so wlb_flow_expire's 1/sec throttle and the
-     * rebalance passes after a path return are deterministic. */
+     * rebalance passes are deterministic. */
     f->saved_monotonic_ts = xqc_monotonic_timestamp;
     xqc_monotonic_timestamp = wlb_test_fake_now;
     g_fake_now_us = 1000000;
@@ -525,14 +525,8 @@ wlb_test_add_link(wlb_test_fixture_t *f, uint64_t path_id, xqc_usec_t srtt_us)
 }
 
 /* Traffic for `steps` steps of 100 ms. A link takes capacity[fixture index]
- * bytes in a step, then its window is full until the next step, and it
- * delivers what it took. The flows take turns to send a packet, and a flow
- * stops for the step once the link its last packet left on is full: inner
- * TCP settles on what its path delivers, so nothing spills over to another
- * link. A link's controller estimates the most the link has delivered, and
- * a link that was not filled is application-limited.
- * pinned[i] is the path flow i is pinned to: the path of its second packet
- * in a step. */
+ * bytes in a step; a flow stops for the step once its link is full.
+ * pinned[i] is the path flow i is pinned to. */
 static void
 wlb_test_run_flows(wlb_test_fixture_t *f, const uint32_t *flows, int n_flows,
                    int steps, const uint64_t *capacity, uint64_t *pinned)
@@ -598,11 +592,8 @@ wlb_test_run_flows(wlb_test_fixture_t *f, const uint32_t *flows, int n_flows,
 }
 
 /* The flows run for 3 s, the path at fixture index `lost` is gone for
- * outage_steps, and a link with its parameters comes back as a new path --
- * a re-added path gets a new path ID and has no bandwidth estimate yet.
- * Returns at the moment of the return, before any packet has seen the new
- * path. The sweep runs on whole seconds, so 20 steps put the return on a
- * sweep and 25 put it half a second ahead of one. */
+ * outage_steps, and a link with its parameters comes back as a new path.
+ * 20 steps put the return on a sweep, 25 half a second ahead of one. */
 static void
 wlb_test_lose_and_return_path(wlb_test_fixture_t *f, const uint32_t *flows,
                               int n_flows, int lost, int outage_steps,
@@ -630,9 +621,7 @@ wlb_test_count_on_path(const uint64_t *pinned, int n_flows, uint64_t path_id)
     return count;
 }
 
-/* A third path coming up without any path having been lost is not a
- * recovery: flows already pinned keep their paths, however much weight the
- * new path has, and a new flow is pinned to it by that weight. */
+/* A path coming up without any path having been lost moves no pin. */
 void
 xqc_test_wlb_recovery_skips_initial_path_addition(void)
 {
@@ -664,9 +653,7 @@ xqc_test_wlb_recovery_skips_initial_path_addition(void)
     wlb_test_teardown(&f);
 }
 
-/* A 4:1 pair, the 300 + 80 Mbit/s case in miniature. When the narrow path
- * returns it takes the one flow its weight is worth. Sending every flow to
- * the returned path until it is measured leaves all four pinned to it. */
+/* A 4:1 pair, four flows: the narrow path returns and takes one flow. */
 void
 xqc_test_wlb_recovery_narrow_return_takes_its_share(void)
 {
@@ -690,10 +677,8 @@ xqc_test_wlb_recovery_narrow_return_takes_its_share(void)
     wlb_test_teardown(&f);
 }
 
-/* One flow on the wide path is the whole load, and the narrow path returns
- * with nothing known about it. The first pass lets it carry the flow, which
- * measures it; the next pass takes the flow back to the wide path, and it
- * is not tried again. */
+/* One flow on the wide path: the narrow path returns, carries the flow
+ * for one pass and gives it back. */
 void
 xqc_test_wlb_recovery_narrow_return_gives_lone_flow_back(void)
 {
@@ -725,10 +710,7 @@ xqc_test_wlb_recovery_narrow_return_gives_lone_flow_back(void)
     wlb_test_teardown(&f);
 }
 
-/* The mirror case: the lone flow sits on the narrow survivor and the wide
- * path returns. The flow fills the survivor and nothing spills over, so
- * the returned path would never be measured: the first pass moves the flow
- * to it, and there it stays. */
+/* One flow on the narrow path: the wide path returns and takes it. */
 void
 xqc_test_wlb_recovery_wide_return_takes_lone_flow(void)
 {
@@ -753,10 +735,7 @@ xqc_test_wlb_recovery_wide_return_takes_lone_flow(void)
     wlb_test_teardown(&f);
 }
 
-/* Two equal paths end two flows each again. The returned path is measured
- * only once it carries a flow, so the even split takes more than one pass.
- * The return comes half a second ahead of the sweep, so the flows the loss
- * left without a pin are pinned before the first pass. */
+/* Two equal paths end two flows each again. */
 void
 xqc_test_wlb_recovery_equal_paths_split_again(void)
 {
@@ -780,8 +759,7 @@ xqc_test_wlb_recovery_equal_paths_split_again(void)
     wlb_test_teardown(&f);
 }
 
-/* A path that returns with the loss the sweep takes flows off a path for
- * is given none by a pass, not even the one that would measure it. */
+/* A path that returns at the loss eviction threshold is given no flow. */
 void
 xqc_test_wlb_recovery_lossy_return_gets_no_flow(void)
 {

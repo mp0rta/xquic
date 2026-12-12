@@ -51,12 +51,9 @@
  *   (wlb_flow_expire).  A blackholed path is handed nothing that could be
  *   ACKed, so one PING per WLB_EVICTED_PROBE_INTERVAL_US is sent on it as a
  *   probe (wlb_probe_evicted_paths).  When a path returns after a loss,
- *   pins are kept and rebalanced in a few passes: a flow moves only from a
- *   path that has more flows than its share by weight, to the path furthest
- *   short of its share, and a returned path that has no flow is given one
- *   to be measured by (wlb_recovery_rebalance).  This is gated on
- *   ever_lost_path so that a secondary path coming up during initial setup
- *   does not trigger it.
+ *   pins are kept and rebalanced by weight (wlb_recovery_rebalance).  This
+ *   is gated on ever_lost_path so that a secondary path coming up during
+ *   initial setup does not trigger it.
  *
  * Soft pinning (cwnd-blocked spillover):
  *   When a flow's pinned path is temporarily cwnd-blocked, the packet is
@@ -131,27 +128,16 @@
  * for the estimate credit. */
 #define WLB_SRTT_FLOOR_WIN_US (10ULL * 1000000)
 
-/* A path's return is followed by rebalance passes: one when the sweep
- * detects it, then one after each of these gaps, i.e. 1 s, 2 s, 4 s and 8 s
- * after the detection while pinned traffic keeps flowing.  A pass runs on
- * the first packet of a pinned flow at or after its time and the next is
- * timed from it, so a pause in traffic delays the rest.  One pass is not
- * enough: the returned path's weight starts as an estimate and is measured
- * only once the path carries traffic, and each pass that moves flows
- * changes what is measured next.  A pass that gives the returned path a
- * flow ahead of its weight starts the passes over: only a later pass can
- * take that flow back, so one always follows.  The passes end because
- * weights are measured from what the pins send, so a pass that kept
- * running would chase its own effect. */
+/* Gaps between the rebalance passes that follow a path's return.  The
+ * returned path's weight is measured only once it carries traffic, so one
+ * pass is not enough. */
 static const uint64_t wlb_rebalance_gap_us[] = {
     1000000, 1000000, 2000000, 4000000
 };
 #define WLB_REBALANCE_PASSES \
     (1 + sizeof(wlb_rebalance_gap_us) / sizeof(wlb_rebalance_gap_us[0]))
-/* A pass moves a flow only when its path is further over its share of the
- * flows than the destination by more than this many quarter flows.  Four
- * would be every move that brings the two closer to their shares; five
- * keeps two equal paths from trading a flow over a few points of weight. */
+/* Margin of a move, in quarter flows: above 4, so that equal paths do not
+ * trade a flow. */
 #define WLB_REBALANCE_GAP_QUARTERS 5
 
 /*
@@ -205,9 +191,7 @@ typedef struct {
     int                  force_refresh_paths; /* path set changed: rebuild WRR cache */
     uint64_t             rebalance_at_us;   /* next rebalance pass is due */
     unsigned             rebalance_left;    /* passes still to run */
-    /* The path whose return armed the passes, until a pass has found it
-     * below the loss threshold or gone.  Read only while passes are left. */
-    uint64_t             returned_path_id;
+    uint64_t             returned_path_id;  /* path that returned */
     uint64_t             last_evicted_probe_us;
     uint64_t             next_evicted_probe_path; /* round-robin cursor */
     /* Set once a previously-healthy path has been observed as unhealthy. Gates
@@ -221,8 +205,6 @@ typedef struct {
 /* Forward declaration — used by wlb_flow_expire() for loss-triggered eviction */
 static xqc_path_ctx_t *wlb_find_path_ctx(xqc_connection_t *conn, uint64_t path_id);
 
-/* Loss at which wlb_flow_expire takes the flows off a path; a rebalance
- * pass gives such a path none. */
 static xqc_bool_t
 wlb_path_lossy(xqc_path_ctx_t *path)
 {
@@ -317,9 +299,8 @@ wlb_flow_insert(xqc_wlb_scheduler_t *s, uint32_t hash, uint64_t path_id, uint64_
  * Uses tombstones (not zero) to preserve open-addressing probe chains.
  *
  * Recovery detection compares the healthy path set with the previous
- * sweep's.  It only sets state for the caller (force_refresh_paths; the
- * rebalance passes, armed by a return and dropped while one path is left);
- * s->paths is rebuilt and the pins are rebalanced by the caller.
+ * sweep's.  It only raises flags (force_refresh_paths and the rebalance
+ * passes); s->paths is rebuilt and the pins are rebalanced by the caller.
  *
  * Eviction triggers:
  *   1. Idle for > 60 seconds
@@ -458,9 +439,7 @@ wlb_flow_expire(xqc_wlb_scheduler_t *s, uint64_t now_us, xqc_connection_t *conn)
     }
 
     if (active_healthy_paths < 2) {
-        /* One path has nothing to rebalance.  Passes left pending would
-         * run when a second path comes up, on a return that is old news. */
-        s->rebalance_left = 0;
+        s->rebalance_left = 0;      /* one path: nothing to rebalance */
     }
 
     s->last_healthy_paths = active_healthy_paths;
@@ -991,40 +970,9 @@ wlb_flow_active(const wlb_flow_entry_t *e, uint64_t now_us)
 /**
  * Rebalance pins after a path returned (armed by wlb_flow_expire).
  *
- * Pins are kept.  A path's share of the active flows -- those that sent
- * within WLB_ACTIVE_GAP_MAX_US, and `sender`, whose packet is at hand -- is
- * in proportion to its weight.  A flow moves from a path over its share to
- * the path furthest under its own, when that brings the two closer to their
- * shares by a margin (WLB_REBALANCE_GAP_QUARTERS).  Idle flows keep their
- * pin.  Flows are counted, not weighed: a large and a small flow are two
- * flows.
- *
- * The path that returned takes one flow whatever its weight, at the first
- * pass that finds it below the loss threshold, if it has no active flow
- * then and another path has one.  Pinned traffic reaches a path only
- * through its pins and through what a full window spills over, so without
- * a flow the path's weight stays the guess it started as, and one to three
- * flows would never be worth moving to a wide path that returned.
- *
- * The passes start over from the one that gave the flow, and a later one
- * takes it back by the margin of any other move: as the only flow of two
- * paths, when the other path weighs more than 62.5 % of the total.  A
- * returned path that is narrower by less keeps a flow that the other path
- * carried before.  A returned path that reads at or above the loss
- * threshold at every pass is not tried.  Of several paths that return
- * within the same second, only the first is tried, and a later return
- * takes the turn of one that has not yet read below the threshold.
- *
- * No more than that one flow is sent to the returned path ahead of its
- * weight.  Offering it every flow until it is measured lets inner TCP
- * shrink the load to what that path carries, and when it is the narrow
- * path every flow ends pinned to it (300 + 80 Mbit/s, four flows:
- * 79 Mbit/s once the 80 Mbit/s path had returned).
- *
- * The pass does not ask whether a path is saturated: inner TCP settles on
- * what its path delivers, so a saturated path seldom has a full window or
- * packets of its own waiting, and the sender cannot tell it from one with
- * room.
+ * A flow moves from a path that holds more active flows than its share by
+ * weight to the path furthest under its share.  The returned path gets one
+ * flow whatever its weight, once: without a flow it is never measured.
  */
 static void
 wlb_recovery_rebalance(xqc_wlb_scheduler_t *s, xqc_connection_t *conn,
@@ -1034,7 +982,6 @@ wlb_recovery_rebalance(xqc_wlb_scheduler_t *s, xqc_connection_t *conn,
     int64_t over[WLB_MAX_PATHS];
     int pins[WLB_MAX_PATHS];
     xqc_bool_t lossy[WLB_MAX_PATHS];
-    /* The returned path, while it is to take a flow whatever its weight. */
     int unmeasured = -1;
     int64_t total_weight = 0;
     uint64_t active = 0, moved = 0;
