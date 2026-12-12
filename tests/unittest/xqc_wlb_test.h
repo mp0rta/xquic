@@ -58,6 +58,7 @@ void xqc_test_wlb_recovery_healed_path_takes_lone_flow(void);
 void xqc_test_wlb_recovery_returned_path_with_flow_takes_none(void);
 void xqc_test_wlb_recovery_late_narrow_return_gives_lone_flow_back(void);
 void xqc_test_wlb_recovery_single_path_leaves_no_pass(void);
+void xqc_test_wlb_recovery_slightly_narrow_return_keeps_lone_flow(void);
 
 /* rev6: the n_paths==1 single-path fast path must NOT pin the flow.
  * Otherwise when a secondary path appears later, early flows stay

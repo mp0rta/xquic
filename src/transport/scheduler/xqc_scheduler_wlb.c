@@ -139,8 +139,8 @@
  * enough: the returned path's weight starts as an estimate and is measured
  * only once the path carries traffic, and each pass that moves flows
  * changes what is measured next.  A pass that gives the returned path a
- * flow ahead of its weight starts the passes over, so that every such flow
- * is followed by passes that can take it back.  The passes end because
+ * flow ahead of its weight starts the passes over: only a later pass can
+ * take that flow back, so one always follows.  The passes end because
  * weights are measured from what the pins send, so a pass that kept
  * running would chase its own effect. */
 static const uint64_t wlb_rebalance_gap_us[] = {
@@ -206,7 +206,7 @@ typedef struct {
     uint64_t             rebalance_at_us;   /* next rebalance pass is due */
     unsigned             rebalance_left;    /* passes still to run */
     /* The path whose return armed the passes, until a pass has found it
-     * below the loss threshold. */
+     * below the loss threshold or gone.  Read only while passes are left. */
     uint64_t             returned_path_id;
     uint64_t             last_evicted_probe_us;
     uint64_t             next_evicted_probe_path; /* round-robin cursor */
@@ -317,8 +317,9 @@ wlb_flow_insert(xqc_wlb_scheduler_t *s, uint32_t hash, uint64_t path_id, uint64_
  * Uses tombstones (not zero) to preserve open-addressing probe chains.
  *
  * Recovery detection compares the healthy path set with the previous
- * sweep's.  It only raises flags (force_refresh_paths and the rebalance
- * passes); s->paths is rebuilt and the pins are rebalanced by the caller.
+ * sweep's.  It only sets state for the caller (force_refresh_paths; the
+ * rebalance passes, armed by a return and dropped while one path is left);
+ * s->paths is rebuilt and the pins are rebalanced by the caller.
  *
  * Eviction triggers:
  *   1. Idle for > 60 seconds
@@ -998,16 +999,21 @@ wlb_flow_active(const wlb_flow_entry_t *e, uint64_t now_us)
  * pin.  Flows are counted, not weighed: a large and a small flow are two
  * flows.
  *
- * The path that returned takes one flow whatever its weight, if it has no
- * active flow at the first pass that finds it below the loss threshold.
- * Pinned traffic reaches a path only through its pins and through what a
- * full window spills over, so without a flow the path's weight stays the
- * guess it started as, and one to three flows would never be worth moving
- * to a wide path that returned.  If it is the narrower path, a later pass
- * gives the flow back: the passes start over from the one that gave it.
- * Of several paths that return within the same second, only the first is
- * tried this way, and a later return takes the turn of one that has not
- * yet read below the loss threshold.
+ * The path that returned takes one flow whatever its weight, at the first
+ * pass that finds it below the loss threshold, if it has no active flow
+ * then and another path has one.  Pinned traffic reaches a path only
+ * through its pins and through what a full window spills over, so without
+ * a flow the path's weight stays the guess it started as, and one to three
+ * flows would never be worth moving to a wide path that returned.
+ *
+ * The passes start over from the one that gave the flow, and a later one
+ * takes it back by the margin of any other move: as the only flow of two
+ * paths, when the other path weighs more than 62.5 % of the total.  A
+ * returned path that is narrower by less keeps a flow that the other path
+ * carried before.  A returned path that reads at or above the loss
+ * threshold at every pass is not tried.  Of several paths that return
+ * within the same second, only the first is tried, and a later return
+ * takes the turn of one that has not yet read below the threshold.
  *
  * No more than that one flow is sent to the returned path ahead of its
  * weight.  Offering it every flow until it is measured lets inner TCP
