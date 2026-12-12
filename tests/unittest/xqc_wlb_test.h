@@ -50,8 +50,12 @@ void xqc_test_wlb_recovery_rebalance_waits_for_traffic(void);
 void xqc_test_wlb_recovery_rebalance_leaves_idle_flows(void);
 void xqc_test_wlb_recovery_returned_path_lost_again(void);
 void xqc_test_wlb_recovery_lossy_return_gets_no_flow(void);
-void xqc_test_wlb_recovery_idle_path_is_not_tried(void);
 void xqc_test_wlb_recovery_path_under_share_gives_no_flow(void);
+void xqc_test_wlb_recovery_gives_returned_path_one_flow(void);
+void xqc_test_wlb_recovery_unused_path_is_not_tried(void);
+void xqc_test_wlb_recovery_lossy_return_is_tried_once_clean(void);
+void xqc_test_wlb_recovery_healed_path_takes_lone_flow(void);
+void xqc_test_wlb_recovery_returned_path_with_flow_takes_none(void);
 
 /* rev6: the n_paths==1 single-path fast path must NOT pin the flow.
  * Otherwise when a secondary path appears later, early flows stay

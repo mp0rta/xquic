@@ -1002,34 +1002,6 @@ xqc_test_wlb_recovery_lossy_return_gets_no_flow(void)
     wlb_test_teardown(&f);
 }
 
-/* Only a path that is still warming up is given a flow to be measured by.
- * Of three equal paths one has been idle since its flow stopped: it has
- * been measured, and when another path returns, the flow that is left goes
- * to that one. */
-void
-xqc_test_wlb_recovery_idle_path_is_not_tried(void)
-{
-    wlb_test_fixture_t f;
-    wlb_test_setup(&f);
-
-    wlb_test_add_link(&f, 0, 25000);
-    wlb_test_add_link(&f, 1, 25000);
-    wlb_test_add_link(&f, 2, 25000);
-    uint64_t capacity[WLB_TEST_MAX_PATHS] = { 25000, 25000, 25000 };
-    const uint32_t flows[2] = { 0x4e000001, 0x4e000002 };
-    uint64_t pinned[2];
-
-    wlb_test_run_flows(&f, flows, 2, 40, capacity, pinned);
-    CU_ASSERT_EQUAL(pinned[0], 0);
-    CU_ASSERT_EQUAL(pinned[1], 1);
-
-    wlb_test_lose_and_return_path(&f, flows, 1, 2, 20, capacity, pinned);
-    wlb_test_run_flows(&f, flows, 1, 5, capacity, pinned);
-    CU_ASSERT_EQUAL(pinned[0], 3);
-
-    wlb_test_teardown(&f);
-}
-
 /* Three equal paths, one returning. The path that holds three of the four
  * flows gives the returned path the one it is to be measured by; the path
  * with a single flow is under its share and keeps it, though its flow is
@@ -1058,6 +1030,161 @@ xqc_test_wlb_recovery_path_under_share_gives_no_flow(void)
     CU_ASSERT_EQUAL(wlb_test_count_on_path(pinned, 4, 0), 2);
     CU_ASSERT_EQUAL(pinned[1], 1);
     CU_ASSERT_EQUAL(wlb_test_count_on_path(pinned, 4, 3), 1);
+
+    wlb_test_teardown(&f);
+}
+
+/* Three paths that are still warming up, a flow on each of two. The third
+ * is lost and returns, and takes the one flow it is to be measured by. The
+ * path that gave it is then warming up without a flow itself, and takes
+ * none in exchange. */
+void
+xqc_test_wlb_recovery_gives_returned_path_one_flow(void)
+{
+    wlb_test_fixture_t f;
+    wlb_test_setup(&f);
+
+    wlb_test_add_link(&f, 0, 25000);
+    wlb_test_add_link(&f, 1, 25000);
+    wlb_test_add_link(&f, 2, 25000);
+    uint64_t capacity[WLB_TEST_MAX_PATHS] = { 10000, 10000, 10000, 10000 };
+    const uint32_t flows[2] = { 0x4f000001, 0x4f000002 };
+    uint64_t before[2], pinned[2];
+
+    wlb_test_run_flows(&f, flows, 2, 5, capacity, before);
+    CU_ASSERT_EQUAL(wlb_test_count_on_path(before, 2, 0), 1);
+    CU_ASSERT_EQUAL(wlb_test_count_on_path(before, 2, 1), 1);
+
+    wlb_test_detach_path(&f.paths[2]);
+    wlb_test_run_flows(&f, flows, 2, 10, capacity, pinned);
+    wlb_test_add_link(&f, 3, 25000);
+    wlb_test_run_flows(&f, flows, 2, 8, capacity, pinned);
+
+    CU_ASSERT_EQUAL(wlb_test_count_on_path(pinned, 2, 3), 1);
+    CU_ASSERT_EQUAL((pinned[0] == before[0]) + (pinned[1] == before[1]), 1);
+
+    wlb_test_teardown(&f);
+}
+
+/* Only a path that returned is given a flow to be measured by. Of three
+ * equal paths one has never been used and is warming up as well: when
+ * another is lost and returns, the lone flow goes to the one that
+ * returned. */
+void
+xqc_test_wlb_recovery_unused_path_is_not_tried(void)
+{
+    wlb_test_fixture_t f;
+    wlb_test_setup(&f);
+
+    wlb_test_add_link(&f, 0, 25000);
+    wlb_test_add_link(&f, 1, 25000);
+    wlb_test_add_link(&f, 2, 25000);
+    uint64_t capacity[WLB_TEST_MAX_PATHS] = { 25000, 25000, 25000 };
+    const uint32_t flow = 0x50000001;
+    uint64_t pinned = UINT64_MAX;
+
+    wlb_test_lose_and_return_path(&f, &flow, 1, 2, 20, capacity, &pinned);
+    CU_ASSERT_EQUAL(pinned, 0);
+
+    wlb_test_run_flows(&f, &flow, 1, 5, capacity, &pinned);
+    CU_ASSERT_EQUAL(pinned, 3);
+
+    wlb_test_teardown(&f);
+}
+
+/* The wide path returns and reads lossy while the first pass runs, as a
+ * path does that has sent little and lost one packet. The lone flow tries
+ * it at the first pass that finds it clean. */
+void
+xqc_test_wlb_recovery_lossy_return_is_tried_once_clean(void)
+{
+    wlb_test_fixture_t f;
+    wlb_test_setup(&f);
+
+    wlb_test_add_link(&f, 0, 30000);
+    wlb_test_add_link(&f, 1, 10000);
+    uint64_t capacity[WLB_TEST_MAX_PATHS] = { 10000, 40000 };
+    const uint32_t flow = 0x51000001;
+    uint64_t pinned = UINT64_MAX;
+
+    wlb_test_lose_and_return_path(&f, &flow, 1, 1, 20, capacity, &pinned);
+    f.send_ctls[2].ctl_recent_send_count[0] = 100;
+    f.send_ctls[2].ctl_recent_lost_count[0] = 6;
+    wlb_test_run_flows(&f, &flow, 1, 3, capacity, &pinned);
+    CU_ASSERT_EQUAL(pinned, 0);
+
+    /* past the second pass */
+    f.send_ctls[2].ctl_recent_lost_count[0] = 0;
+    wlb_test_run_flows(&f, &flow, 1, 12, capacity, &pinned);
+    CU_ASSERT_EQUAL(pinned, 2);
+
+    wlb_test_run_flows(&f, &flow, 1, 100, capacity, &pinned);
+    CU_ASSERT_EQUAL(pinned, 2);
+
+    wlb_test_teardown(&f);
+}
+
+/* A path that falls silent and heals keeps its path ID. It has returned
+ * all the same: the lone flow on the narrow path tries the wide one. */
+void
+xqc_test_wlb_recovery_healed_path_takes_lone_flow(void)
+{
+    wlb_test_fixture_t f;
+    wlb_test_setup(&f);
+
+    wlb_test_add_link(&f, 0, 30000);
+    wlb_test_add_link(&f, 1, 10000);
+    uint64_t capacity[WLB_TEST_MAX_PATHS] = { 10000, 40000 };
+    const uint32_t flow = 0x52000001;
+    uint64_t pinned = UINT64_MAX;
+
+    wlb_test_run_flows(&f, &flow, 1, 30, capacity, &pinned);
+
+    /* Mirrors WLB_PTO_EVICT_THRESH, which is private to the scheduler. */
+    f.send_ctls[1].ctl_pto_count = 3;
+    wlb_test_run_flows(&f, &flow, 1, 20, capacity, &pinned);
+    CU_ASSERT_EQUAL(pinned, 0);
+
+    f.send_ctls[1].ctl_pto_count = 0;
+    wlb_test_run_flows(&f, &flow, 1, 5, capacity, &pinned);
+    CU_ASSERT_EQUAL(pinned, 1);
+
+    wlb_test_run_flows(&f, &flow, 1, 100, capacity, &pinned);
+    CU_ASSERT_EQUAL(pinned, 1);
+
+    wlb_test_teardown(&f);
+}
+
+/* A flow that starts between the return and the sweep that sees it can be
+ * pinned to the returned path. The path is then measured by that flow: the
+ * first pass moves no flow, and a later one splits them by the weight
+ * measured. */
+void
+xqc_test_wlb_recovery_returned_path_with_flow_takes_none(void)
+{
+    wlb_test_fixture_t f;
+    wlb_test_setup(&f);
+
+    wlb_test_add_link(&f, 0, 25000);
+    wlb_test_add_link(&f, 1, 25000);
+    uint64_t capacity[WLB_TEST_MAX_PATHS] = { 25000, 25000 };
+    const uint32_t flows[4] = {
+        0x54000001, 0x54000002, 0x54000003, 0x54000004
+    };
+    uint64_t before[4], pinned[4];
+
+    wlb_test_lose_and_return_path(&f, flows, 2, 1, 25, capacity, before);
+    wlb_test_run_flows(&f, flows, 4, 5, capacity, before);
+    CU_ASSERT_EQUAL(wlb_test_count_on_path(before, 4, 0), 3);
+    CU_ASSERT_EQUAL(wlb_test_count_on_path(before, 4, 2), 1);
+
+    /* past the first pass */
+    wlb_test_run_flows(&f, flows, 4, 8, capacity, pinned);
+    CU_ASSERT_EQUAL(memcmp(pinned, before, sizeof(pinned)), 0);
+
+    wlb_test_run_flows(&f, flows, 4, 100, capacity, pinned);
+    CU_ASSERT_EQUAL(wlb_test_count_on_path(pinned, 4, 0), 2);
+    CU_ASSERT_EQUAL(wlb_test_count_on_path(pinned, 4, 2), 2);
 
     wlb_test_teardown(&f);
 }

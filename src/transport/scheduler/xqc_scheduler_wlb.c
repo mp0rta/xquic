@@ -203,6 +203,9 @@ typedef struct {
     int                  force_refresh_paths; /* path set changed: rebuild WRR cache */
     uint64_t             rebalance_at_us;   /* next rebalance pass is due */
     unsigned             rebalance_left;    /* passes still to run */
+    /* The path whose return armed the passes, until a pass has found it
+     * below the loss threshold. */
+    uint64_t             returned_path_id;
     uint64_t             last_evicted_probe_us;
     uint64_t             next_evicted_probe_path; /* round-robin cursor */
     /* Set once a previously-healthy path has been observed as unhealthy. Gates
@@ -439,6 +442,7 @@ wlb_flow_expire(xqc_wlb_scheduler_t *s, uint64_t now_us, xqc_connection_t *conn)
     if (has_new_path) {
         s->rebalance_at_us = now_us;
         s->rebalance_left = WLB_REBALANCE_PASSES;
+        s->returned_path_id = newly_seen_path_id;
         if (newly_seen_path_id != WLB_NO_PATH_ID) {
             xqc_log(conn->log, XQC_LOG_INFO,
                     "|wlb|recovery_detected|new_path_id:%ui|healthy_prev:%d|healthy_now:%d|",
@@ -986,12 +990,14 @@ wlb_flow_active(const wlb_flow_entry_t *e, uint64_t now_us)
  * pin.  Flows are counted, not weighed: a large and a small flow are two
  * flows.
  *
- * At the first pass a path still warming up that no active flow is pinned
- * to takes one flow whatever its weight.  Pinned traffic reaches a path
- * only through its pins and through what a full window spills over, so
- * without a flow the path's weight stays the guess it started as, and one
- * to three flows would never be worth moving to a wide path that returned.
- * If it is the narrower path, a later pass gives the flow back.
+ * The path that returned takes one flow whatever its weight, if it has no
+ * active flow at the first pass that finds it below the loss threshold.
+ * Pinned traffic reaches a path only through its pins and through what a
+ * full window spills over, so without a flow the path's weight stays the
+ * guess it started as, and one to three flows would never be worth moving
+ * to a wide path that returned.  If it is the narrower path, a later pass
+ * gives the flow back.  Of several paths that return within the same
+ * second, one is given a flow this way.
  *
  * No more than that one flow is sent to the returned path ahead of its
  * weight.  Offering it every flow until it is measured lets inner TCP
@@ -1012,7 +1018,8 @@ wlb_recovery_rebalance(xqc_wlb_scheduler_t *s, xqc_connection_t *conn,
     int64_t over[WLB_MAX_PATHS];
     int pins[WLB_MAX_PATHS];
     xqc_bool_t lossy[WLB_MAX_PATHS];
-    xqc_bool_t first = s->rebalance_left == WLB_REBALANCE_PASSES;
+    /* The returned path, while it is to take a flow whatever its weight. */
+    int unmeasured = -1;
     int64_t total_weight = 0;
     uint64_t active = 0, moved = 0;
 
@@ -1042,6 +1049,14 @@ wlb_recovery_rebalance(xqc_wlb_scheduler_t *s, xqc_connection_t *conn,
                   - (int64_t)active * (int64_t)s->paths[j].weight;
     }
 
+    int returned = wlb_path_index(s, s->returned_path_id);
+    if (returned < 0 || !lossy[returned]) {
+        s->returned_path_id = WLB_NO_PATH_ID;
+        if (returned >= 0 && pins[returned] == 0) {
+            unmeasured = returned;
+        }
+    }
+
     for (int i = 0; i < WLB_FLOW_TABLE_SIZE; i++) {
         wlb_flow_entry_t *e = &s->flows[i];
         if (e != sender && !wlb_flow_active(e, now_us)) {
@@ -1054,34 +1069,27 @@ wlb_recovery_rebalance(xqc_wlb_scheduler_t *s, xqc_connection_t *conn,
         if (over[from] <= 0) {
             continue;
         }
-        int to = -1;
-        xqc_bool_t unmeasured = XQC_FALSE;
-        for (int j = 0; j < s->n_paths; j++) {
-            if (lossy[j]) {
-                continue;
-            }
-            if (first && s->paths[j].warmup && pins[j] == 0) {
-                to = j;
-                unmeasured = XQC_TRUE;
-                break;
-            }
-            if (to < 0 || over[j] < over[to]) {
-                to = j;
+        int to = unmeasured;
+        if (to < 0) {
+            for (int j = 0; j < s->n_paths; j++) {
+                if (!lossy[j] && (to < 0 || over[j] < over[to])) {
+                    to = j;
+                }
             }
         }
         if (to < 0) {
             continue;
         }
-        if (!unmeasured
-            && 4 * (over[from] - over[to])
-               <= WLB_REBALANCE_GAP_QUARTERS * total_weight)
+        if (to == unmeasured) {
+            unmeasured = -1;
+
+        } else if (4 * (over[from] - over[to])
+                   <= WLB_REBALANCE_GAP_QUARTERS * total_weight)
         {
             continue;
         }
         over[from] -= total_weight;
         over[to] += total_weight;
-        pins[from]--;
-        pins[to]++;
         e->path_id = s->paths[to].path_id;
         moved++;
     }

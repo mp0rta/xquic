@@ -61,10 +61,18 @@ main(void)
                                xqc_test_wlb_recovery_returned_path_lost_again)
         || NULL == CU_add_test(s, "recovery_lossy_return_gets_no_flow",
                                xqc_test_wlb_recovery_lossy_return_gets_no_flow)
-        || NULL == CU_add_test(s, "recovery_idle_path_is_not_tried",
-                               xqc_test_wlb_recovery_idle_path_is_not_tried)
         || NULL == CU_add_test(s, "recovery_path_under_share_gives_no_flow",
                                xqc_test_wlb_recovery_path_under_share_gives_no_flow)
+        || NULL == CU_add_test(s, "recovery_gives_returned_path_one_flow",
+                               xqc_test_wlb_recovery_gives_returned_path_one_flow)
+        || NULL == CU_add_test(s, "recovery_unused_path_is_not_tried",
+                               xqc_test_wlb_recovery_unused_path_is_not_tried)
+        || NULL == CU_add_test(s, "recovery_lossy_return_is_tried_once_clean",
+                               xqc_test_wlb_recovery_lossy_return_is_tried_once_clean)
+        || NULL == CU_add_test(s, "recovery_healed_path_takes_lone_flow",
+                               xqc_test_wlb_recovery_healed_path_takes_lone_flow)
+        || NULL == CU_add_test(s, "recovery_returned_path_with_flow_takes_none",
+                               xqc_test_wlb_recovery_returned_path_with_flow_takes_none)
         || NULL == CU_add_test(s, "single_path_does_not_pin",
                                xqc_test_wlb_single_path_does_not_pin)
         || NULL == CU_add_test(s, "new_path_detected_without_expire_throttle",
